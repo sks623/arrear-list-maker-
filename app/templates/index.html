@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arrear List Maker - Web</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+</head>
+<body>
+    <header>
+        <h1>Arrear List Maker - Web Application</h1>
+        <div class="header-controls">
+            <span id="session-info">No Session</span>
+            <button onclick="app.createNewSession()" class="btn-primary">New Session</button>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Left Panel: Controls -->
+        <div class="panel controls-panel">
+            <h2>Controls</h2>
+
+            <!-- Login Section -->
+            <div class="section">
+                <h3>Login Credentials</h3>
+                <div class="form-group">
+                    <label>User ID:</label>
+                    <input type="text" id="user-id" placeholder="Enter User ID">
+                </div>
+                <div class="form-group">
+                    <label>Password:</label>
+                    <input type="password" id="password" placeholder="Enter Password">
+                </div>
+                <div class="form-group">
+                    <label>Year:</label>
+                    <input type="text" id="year" value="2024-2025" placeholder="2024-2025">
+                </div>
+                <button onclick="app.loginRevenue()" class="btn-primary">Login to Revenue</button>
+                <button onclick="app.loginBhulekh()" class="btn-secondary">Login to Bhulekh</button>
+            </div>
+
+            <!-- Tabs for Operations -->
+            <div class="tabs">
+                <button class="tab-btn active" onclick="app.switchTab('demand')">Demand</button>
+                <button class="tab-btn" onclick="app.switchTab('khatiyan')">Khatiyan</button>
+                <button class="tab-btn" onclick="app.switchTab('tenant')">Tenant</button>
+                <button class="tab-btn" onclick="app.switchTab('reports')">Reports</button>
+            </div>
+
+            <!-- Tab Contents -->
+            <div id="demand-tab" class="tab-content active">
+                <h3>Demand Scraping</h3>
+                <div id="village-list-demand" class="village-list">
+                    <p>Login to view villages</p>
+                </div>
+                <button onclick="app.selectAllVillages('demand')" class="btn-secondary">Select All</button>
+                <button onclick="app.scrapeDemand()" class="btn-primary">Scrape Demand</button>
+            </div>
+
+            <div id="khatiyan-tab" class="tab-content">
+                <h3>Khatiyan Download</h3>
+                <div id="village-list-khatiyan" class="village-list">
+                    <p>Login to view villages</p>
+                </div>
+                <button onclick="app.selectAllVillages('khatiyan')" class="btn-secondary">Select All</button>
+                <button onclick="app.downloadKhatiyan()" class="btn-primary">Download Khatiyan</button>
+            </div>
+
+            <div id="tenant-tab" class="tab-content">
+                <h3>Tenant Details</h3>
+                <div id="village-list-tenant" class="village-list">
+                    <p>Login to Bhulekh to view villages</p>
+                </div>
+                <button onclick="app.selectAllVillages('tenant')" class="btn-secondary">Select All</button>
+                <button onclick="app.scrapeTenant()" class="btn-primary">Scrape Tenant</button>
+            </div>
+
+            <div id="reports-tab" class="tab-content">
+                <h3>Final Reports</h3>
+                <p>Generate consolidated reports from collected data.</p>
+                <button onclick="app.generateReports()" class="btn-primary">Generate Reports</button>
+                <div id="report-files" class="file-list"></div>
+            </div>
+        </div>
+
+        <!-- Center Panel: VNC Viewer -->
+        <div class="panel vnc-panel">
+            <div class="panel-header">
+                <h2>Browser View (VNC)</h2>
+                <button onclick="app.refreshVNC()" class="btn-secondary">Refresh</button>
+            </div>
+            <iframe id="vnc-frame" src="about:blank"></iframe>
+        </div>
+
+        <!-- Right Panel: Logs -->
+        <div class="panel logs-panel">
+            <h2>Live Logs</h2>
+            <div id="logs-container" class="logs-container"></div>
+            <button onclick="app.clearLogs()" class="btn-secondary">Clear Logs</button>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/websocket.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
