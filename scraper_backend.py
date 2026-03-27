@@ -2,6 +2,7 @@ import os
 import time
 import pandas as pd
 import glob
+import re
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select
@@ -22,25 +23,33 @@ class RevenueScraper:
 
     def launch_browser(self):
         self.log("Initializing browser...")
-        options = webdriver.ChromeOptions()
+        try:
+            options = webdriver.ChromeOptions()
+            options.add_argument('--disable-gpu')
 
-        # VNC/Codespaces options
-        options.add_argument('--no-sandbox')
-        options.add_argument('--disable-dev-shm-usage')
-        options.add_argument('--disable-gpu')
-        options.add_argument(f'--display={os.environ.get("DISPLAY", ":99")}')
+            # Install ChromeDriver and find the actual .exe
+            driver_path = ChromeDriverManager().install()
+            # webdriver-manager sometimes returns wrong file; find chromedriver.exe in same dir
+            driver_dir = os.path.dirname(driver_path)
+            chromedriver_exe = os.path.join(driver_dir, "chromedriver.exe")
+            if not os.path.exists(chromedriver_exe):
+                # Search parent directory
+                parent_dir = os.path.dirname(driver_dir)
+                for root, dirs, files in os.walk(parent_dir):
+                    if "chromedriver.exe" in files:
+                        chromedriver_exe = os.path.join(root, "chromedriver.exe")
+                        break
 
-        # Download preferences
-        prefs = {
-            "download.default_directory": self.download_path if hasattr(self, 'download_path') else '/tmp',
-            "download.prompt_for_download": False,
-            "download.directory_upgrade": True
-        }
-        options.add_experimental_option("prefs", prefs)
-
-        self.driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
-        self.driver.set_window_size(1920, 1080)
-        self.log("Browser initialized successfully")
+            self.log(f"Using ChromeDriver: {chromedriver_exe}")
+            self.driver = webdriver.Chrome(service=Service(chromedriver_exe), options=options)
+            self.driver.maximize_window()
+            self.log("Browser initialized successfully")
+        except Exception as e:
+            self.log(f"Browser init failed: {e}")
+            raise RuntimeError(
+                "Chrome/ChromeDriver not found. Please install Google Chrome "
+                "and check your internet connection."
+            )
 
     def login(self, user_id, password):
         if not self.driver:
@@ -474,8 +483,40 @@ class RevenueScraper:
             
             time.sleep(1)
 
+    def _safe_float(self, value):
+        try:
+            if pd.notnull(value) and str(value).strip() != "":
+                return float(value)
+        except Exception:
+            pass
+        return 0.0
+
+    def _blank_financials(self):
+        return {
+            'Rent Arrear': 0.0, 'Rent Current': 0.0, 'Rent Interest': 0.0,
+            'FWR Arrear': 0.0, 'FWR Current': 0.0, 'FWR Interest': 0.0,
+            'CBWR Arrear': 0.0, 'CBWR Current': 0.0, 'CBWR Interest': 0.0,
+            'Cess Arrear': 0.0, 'Cess Current': 0.0, 'Cess Interest': 0.0,
+            'N.Cess Arrear': 0.0, 'N.Cess Current': 0.0, 'N.Cess Interest': 0.0
+        }
+
+    def _sanitize_sheet_name(self, name, used_names):
+        cleaned = re.sub(r"[\[\]\:\*\?\/\\]", "_", str(name)).strip()
+        if not cleaned:
+            cleaned = "Village"
+
+        base = cleaned[:31]
+        candidate = base
+        counter = 2
+        while candidate.lower() in used_names:
+            suffix = f"_{counter}"
+            candidate = f"{base[:31-len(suffix)]}{suffix}"
+            counter += 1
+
+        used_names.add(candidate.lower())
+        return candidate
+
     def generate_reports(self, session_folder=None, stop_event=None, unpaid_path=None, tenant_path=None, demand_path=None):
-        
         # Determine paths
         if session_folder and os.path.exists(session_folder):
             self.log(f"Generating Reports for Session: {os.path.basename(session_folder)}")
@@ -489,7 +530,7 @@ class RevenueScraper:
             unpaid_dir = unpaid_path
             tenant_dir = tenant_path
             demand_dir = demand_path
-            
+
             # Output to a 'Final Reports' folder next to the Unpaid folder, or a default location
             if unpaid_dir:
                 output_dir = os.path.join(os.path.dirname(unpaid_dir), "Final Reports")
@@ -499,22 +540,47 @@ class RevenueScraper:
 
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
-            
+
         self.log(f"Unpaid Dir: {unpaid_dir}")
         self.log(f"Tenant Dir: {tenant_dir}")
         self.log(f"Demand Dir: {demand_dir}")
         self.log(f"Output Dir: {output_dir}")
 
-        # No repair needed for CSVs
-        
-        # 2. Process Villages
         if unpaid_dir and os.path.exists(unpaid_dir):
             unpaid_files = glob.glob(os.path.join(unpaid_dir, "*.xls"))
             self.log(f"Found {len(unpaid_files)} villages to process.")
         else:
             self.log("Unpaid folder not found or empty.")
             return
-        
+
+        revenue_map = {
+            'Rent': ('Rent Arrear', 'Rent Current', 'Rent Interest'),
+            'Water Rate (FWR)': ('FWR Arrear', 'FWR Current', 'FWR Interest'),
+            'Water Rate (CBWR)': ('CBWR Arrear', 'CBWR Current', 'CBWR Interest'),
+            'Cess': ('Cess Arrear', 'Cess Current', 'Cess Interest'),
+            'Nistar Cess': ('N.Cess Arrear', 'N.Cess Current', 'N.Cess Interest')
+        }
+        output_columns = [
+            'Khata No', 'Tenant Name',
+            'Rent Arrear', 'Rent Current', 'Rent Interest',
+            'FWR Arrear', 'FWR Current', 'FWR Interest',
+            'CBWR Arrear', 'CBWR Current', 'CBWR Interest',
+            'Cess Arrear', 'Cess Current', 'Cess Interest',
+            'N.Cess Arrear', 'N.Cess Current', 'N.Cess Interest',
+            'Total'
+        ]
+
+        report_sheets = []
+        village_titles = {}
+        used_sheet_names = set()
+
+        def normalize_khata(k):
+            s = str(k).strip()
+            if s.endswith(".0"):
+                s = s[:-2]
+            s = s.replace(" ", "")
+            return s
+
         for i, u_file in enumerate(unpaid_files):
             if stop_event and stop_event.is_set():
                 self.log("Report generation stopped.")
@@ -522,15 +588,14 @@ class RevenueScraper:
 
             village_name = os.path.splitext(os.path.basename(u_file))[0]
             self.log(f"Processing [{i+1}/{len(unpaid_files)}] {village_name}...")
-            
-            # Load Unpaid Khatiyan (HTML)
+
+            # Load Unpaid Khatiyan
             khatas = []
             try:
                 dfs = pd.read_html(u_file)
                 if dfs:
                     df = dfs[0]
                     if len(df) > 2:
-                        # Force string conversion and strip
                         raw_khatas = df.iloc[2:, 0].dropna().astype(str).tolist()
                         khatas = [k.strip() for k in raw_khatas if k.strip() and k.lower() != 'nan']
             except Exception as e:
@@ -541,72 +606,54 @@ class RevenueScraper:
                 self.log("  No Khata numbers found. Skipping.")
                 continue
 
-            # Load Tenant Map (CSV now)
-            # Try .csv first, fallback to .xlsx if legacy
+            # Load Tenant Map
             t_file_csv = os.path.join(tenant_dir, f"{village_name}.csv")
             t_file_xlsx = os.path.join(tenant_dir, f"{village_name}.xlsx")
-            
             tenant_map = {}
-            
+
             if os.path.exists(t_file_csv):
                 try:
-                    # Read CSV with header=None first to find the real header
                     df_raw = pd.read_csv(t_file_csv, header=None, dtype=str)
-                    
                     header_idx = 0
-                    # Search for header row
                     for idx, row in df_raw.iterrows():
                         row_str = row.astype(str).str.lower().tolist()
-                        
-                        # Check for keywords
                         has_khata = any('khatiyan' in s or 'khata' in s for s in row_str)
                         has_tenant = any('tenant' in s or 'name' in s for s in row_str)
-                        
-                        # Check if row has distinct values (Title row usually has same value repeated or NaNs)
-                        # We filter out rows where all non-nan values are identical
                         non_nan = [x for x in row_str if x != 'nan']
                         is_distinct = len(set(non_nan)) > 1
-                        
                         if has_khata and has_tenant and is_distinct:
                             header_idx = idx
                             break
-                    
-                    # Reload with correct header
+
                     df_t = pd.read_csv(t_file_csv, header=header_idx, dtype=str)
-                    
+
                     khata_col = None
                     name_col = None
-                    
-                    # Check headers
                     for col in df_t.columns:
                         c_lower = str(col).lower()
                         if 'khata' in c_lower or 'khatiyan' in c_lower:
                             khata_col = col
                         if 'tenant' in c_lower or 'name' in c_lower or 'raiyat' in c_lower:
                             name_col = col
-                            
-                    # Fallback to indices if headers not found
-                    if khata_col is None: khata_col = df_t.columns[0]
-                    if name_col is None: name_col = df_t.columns[1] if len(df_t.columns) > 1 else df_t.columns[0]
 
-                    for idx, row in df_t.iterrows():
+                    if khata_col is None:
+                        khata_col = df_t.columns[0]
+                    if name_col is None:
+                        name_col = df_t.columns[1] if len(df_t.columns) > 1 else df_t.columns[0]
+
+                    for _, row in df_t.iterrows():
                         k = str(row[khata_col]).strip()
                         n = str(row[name_col]).strip()
-                        
-                        # Skip if Khata is same as Name (likely title row leak)
                         if k == n:
                             continue
-                            
-                        if k and k.lower() != 'nan' and k.lower() != 'khatiyan': 
+                        if k and k.lower() != 'nan' and k.lower() != 'khatiyan':
                             tenant_map[k] = n
                 except Exception as e:
                     self.log(f"  Error reading Tenant CSV: {e}")
-            
             elif os.path.exists(t_file_xlsx):
-                 # Legacy Excel support
                 try:
                     df_t = pd.read_excel(t_file_xlsx, dtype={0: str})
-                    for idx, row in df_t.iterrows():
+                    for _, row in df_t.iterrows():
                         k = str(row.iloc[0]).strip()
                         n = str(row.iloc[1]).strip()
                         if k and k.lower() != 'nan':
@@ -616,306 +663,218 @@ class RevenueScraper:
             else:
                 self.log("  Warning: Tenant file not found (checked .csv and .xlsx).")
 
-            # Load Demand Data
-            d_file = os.path.join(demand_dir, f"{village_name}.csv")
-            demand_data = {}
-            if os.path.exists(d_file):
-                try:
-                    # Read CSV with dtype=str for Khata No to prevent date conversion
-                    df_d = pd.read_csv(d_file, dtype={'Khata No': str})
-                    
-                    for idx, row in df_d.iterrows():
-                        khata = str(row['Khata No']).strip()
-                        rev_type = str(row['Revenue Type']).strip()
-                        
-                        if khata not in demand_data:
-                            demand_data[khata] = {
-                                'Rent Arrear': 0.0, 'Rent Current': 0.0,
-                                'FWR Arrear': 0.0, 'FWR Current': 0.0,
-                                'CBWR Arrear': 0.0, 'CBWR Current': 0.0,
-                                'Cess Arrear': 0.0, 'Cess Current': 0.0,
-                                'N.Cess Arrear': 0.0, 'N.Cess Current': 0.0
-                            }
-
-                        arr = float(row['Arrear']) if pd.notnull(row['Arrear']) and str(row['Arrear']).strip() != '' else 0.0
-                        curr = float(row['Current']) if pd.notnull(row['Current']) and str(row['Current']).strip() != '' else 0.0
-
-                        if rev_type == 'Rent':
-                            demand_data[khata]['Rent Arrear'] += arr
-                            demand_data[khata]['Rent Current'] += curr
-                        elif rev_type == 'Water Rate (FWR)':
-                            demand_data[khata]['FWR Arrear'] += arr
-                            demand_data[khata]['FWR Current'] += curr
-                        elif rev_type == 'Water Rate (CBWR)':
-                            demand_data[khata]['CBWR Arrear'] += arr
-                            demand_data[khata]['CBWR Current'] += curr
-                        elif rev_type == 'Cess':
-                            demand_data[khata]['Cess Arrear'] += arr
-                            demand_data[khata]['Cess Current'] += curr
-                        elif rev_type == 'Nistar Cess':
-                            demand_data[khata]['N.Cess Arrear'] += arr
-                            demand_data[khata]['N.Cess Current'] += curr
-                except Exception as e:
-                    self.log(f"  Error reading Demand file: {e}")
-            else:
-                self.log("  Warning: Demand file not found.")
-
-            # Merge Data
-            rows = []
-            
-            def normalize_khata(k):
-                s = str(k).strip()
-                if s.endswith(".0"):
-                    s = s[:-2]
-                s = s.replace(" ", "")
-                return s
-
-            # Re-load Tenant Map with normalization
             tenant_map_norm = {}
-            # We already loaded tenant_map, just normalize it
             for k, n in tenant_map.items():
                 k_norm = normalize_khata(k)
                 if k_norm:
                     tenant_map_norm[k_norm] = n
 
-            # Re-load Demand Data with normalization
+            # Load Demand Data
+            d_file = os.path.join(demand_dir, f"{village_name}.csv")
             demand_data_norm = {}
             if os.path.exists(d_file):
                 try:
-                    df_d = pd.read_csv(d_file)
-                    for idx, row in df_d.iterrows():
-                        k_raw = row['Khata No']
-                        k_norm = normalize_khata(k_raw)
-                        rev_type = str(row['Revenue Type']).strip()
-                        
-                        if k_norm not in demand_data_norm:
-                            demand_data_norm[k_norm] = {
-                                'Rent Arrear': 0.0, 'Rent Current': 0.0,
-                                'FWR Arrear': 0.0, 'FWR Current': 0.0,
-                                'CBWR Arrear': 0.0, 'CBWR Current': 0.0,
-                                'Cess Arrear': 0.0, 'Cess Current': 0.0,
-                                'N.Cess Arrear': 0.0, 'N.Cess Current': 0.0
-                            }
-                        
-                        arr = float(row['Arrear']) if pd.notnull(row['Arrear']) and str(row['Arrear']).strip() != '' else 0.0
-                        curr = float(row['Current']) if pd.notnull(row['Current']) and str(row['Current']).strip() != '' else 0.0
-                        
-                        if rev_type == 'Rent':
-                            demand_data_norm[k_norm]['Rent Arrear'] += arr
-                            demand_data_norm[k_norm]['Rent Current'] += curr
-                        elif rev_type == 'Water Rate (FWR)':
-                            demand_data_norm[k_norm]['FWR Arrear'] += arr
-                            demand_data_norm[k_norm]['FWR Current'] += curr
-                        elif rev_type == 'Water Rate (CBWR)':
-                            demand_data_norm[k_norm]['CBWR Arrear'] += arr
-                            demand_data_norm[k_norm]['CBWR Current'] += curr
-                        elif rev_type == 'Cess':
-                            demand_data_norm[k_norm]['Cess Arrear'] += arr
-                            demand_data_norm[k_norm]['Cess Current'] += curr
-                        elif rev_type == 'Nistar Cess':
-                            demand_data_norm[k_norm]['N.Cess Arrear'] += arr
-                            demand_data_norm[k_norm]['N.Cess Current'] += curr
-                except:
-                    pass
+                    df_d = pd.read_csv(d_file, dtype={'Khata No': str})
+                    for _, row in df_d.iterrows():
+                        k_norm = normalize_khata(row.get('Khata No'))
+                        if not k_norm:
+                            continue
 
+                        rev_type = str(row.get('Revenue Type', '')).strip()
+                        if k_norm not in demand_data_norm:
+                            demand_data_norm[k_norm] = self._blank_financials()
+
+                        if rev_type in revenue_map:
+                            arrear_key, current_key, interest_key = revenue_map[rev_type]
+                            demand_data_norm[k_norm][arrear_key] += self._safe_float(row.get('Arrear'))
+                            demand_data_norm[k_norm][current_key] += self._safe_float(row.get('Current'))
+                            demand_data_norm[k_norm][interest_key] += self._safe_float(row.get('Interest'))
+                except Exception as e:
+                    self.log(f"  Error reading Demand file: {e}")
+            else:
+                self.log("  Warning: Demand file not found.")
+
+            rows = []
             for k_raw in khatas:
                 k_norm = normalize_khata(k_raw)
-                name = tenant_map_norm.get(k_norm, "N/A")
-                
-                fin = demand_data_norm.get(k_norm, {
-                    'Rent Arrear': 0.0, 'Rent Current': 0.0,
-                    'FWR Arrear': 0.0, 'FWR Current': 0.0,
-                    'CBWR Arrear': 0.0, 'CBWR Current': 0.0,
-                    'Cess Arrear': 0.0, 'Cess Current': 0.0,
-                    'N.Cess Arrear': 0.0, 'N.Cess Current': 0.0
-                })
-                
+                fin = demand_data_norm.get(k_norm, self._blank_financials())
                 row = {
                     'Khata No': k_raw,
-                    'Tenant Name': name,
+                    'Tenant Name': tenant_map_norm.get(k_norm, "N/A"),
                     'Rent Arrear': fin['Rent Arrear'],
                     'Rent Current': fin['Rent Current'],
+                    'Rent Interest': fin['Rent Interest'],
                     'FWR Arrear': fin['FWR Arrear'],
                     'FWR Current': fin['FWR Current'],
+                    'FWR Interest': fin['FWR Interest'],
                     'CBWR Arrear': fin['CBWR Arrear'],
                     'CBWR Current': fin['CBWR Current'],
+                    'CBWR Interest': fin['CBWR Interest'],
                     'Cess Arrear': fin['Cess Arrear'],
                     'Cess Current': fin['Cess Current'],
+                    'Cess Interest': fin['Cess Interest'],
                     'N.Cess Arrear': fin['N.Cess Arrear'],
                     'N.Cess Current': fin['N.Cess Current'],
-                    'Total': sum(fin.values())
+                    'N.Cess Interest': fin['N.Cess Interest']
                 }
+                row['Total'] = sum(row[col] for col in output_columns[2:-1])
                 rows.append(row)
-            
-            # Create DataFrame
-            df_out = pd.DataFrame(rows)
-            
-            # Add Total Row
+
+            df_out = pd.DataFrame(rows, columns=output_columns)
+
             if not df_out.empty:
                 sums = df_out.iloc[:, 2:].sum()
-                total_row = {
-                    'Khata No': 'TOTAL',
-                    'Tenant Name': '',
-                    'Rent Arrear': sums['Rent Arrear'],
-                    'Rent Current': sums['Rent Current'],
-                    'FWR Arrear': sums['FWR Arrear'],
-                    'FWR Current': sums['FWR Current'],
-                    'CBWR Arrear': sums['CBWR Arrear'],
-                    'CBWR Current': sums['CBWR Current'],
-                    'Cess Arrear': sums['Cess Arrear'],
-                    'Cess Current': sums['Cess Current'],
-                    'N.Cess Arrear': sums['N.Cess Arrear'],
-                    'N.Cess Current': sums['N.Cess Current'],
-                    'Total': sums['Total']
-                }
+                total_row = {col: '' for col in output_columns}
+                total_row['Khata No'] = 'TOTAL'
+                for col in output_columns[2:]:
+                    total_row[col] = sums[col]
                 df_out = pd.concat([df_out, pd.DataFrame([total_row])], ignore_index=True)
-            
-            # Save and Format
-            out_path = os.path.join(output_dir, f"{village_name}.xlsx")
-            try:
-                df_out.to_excel(out_path, index=False)
-                self.format_excel(out_path, village_name)
-                self.log(f"  Saved: {os.path.basename(out_path)}")
-            except Exception as e:
-                self.log(f"  Error saving report: {e}")
+
+            sheet_name = self._sanitize_sheet_name(village_name, used_sheet_names)
+            village_titles[sheet_name] = village_name
+            report_sheets.append((sheet_name, df_out))
+
+        if not report_sheets:
+            self.log("No reports were generated.")
+            return
+
+        out_path = os.path.join(output_dir, "Final Reports.xlsx")
+        try:
+            with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
+                for sheet_name, df_out in report_sheets:
+                    df_out.to_excel(writer, index=False, sheet_name=sheet_name)
+            self.format_excel(out_path, village_titles)
+            self.log(f"Saved workbook: {os.path.basename(out_path)} ({len(report_sheets)} villages)")
+        except Exception as e:
+            self.log(f"Error saving workbook: {e}")
+            return
 
         self.log("Report generation complete.")
 
-    def format_excel(self, path, village_name=""):
+    def format_excel(self, path, village_titles=None):
         from openpyxl import load_workbook
         from openpyxl.styles import Border, Side, Alignment, Font, PatternFill
         from openpyxl.utils import get_column_letter
 
         wb = load_workbook(path)
-        ws = wb.active
+        if village_titles is None:
+            village_titles = {}
 
-        # Insert 4 rows at top, delete old header (now at row 5)
-        ws.insert_rows(1, 4)
-        ws.delete_rows(5, 1)
+        for ws in wb.worksheets:
+            village_name = village_titles.get(ws.title, ws.title)
 
-        # Row 1: "GENERATED BY SKS"
-        ws.merge_cells('A1:M1')
-        ws['A1'].value = "GENERATED BY SKS "
-        ws['A1'].fill = PatternFill(start_color="FFFFFF00", end_color="FFFFFF00", fill_type="solid")
-        ws['A1'].alignment = Alignment(horizontal="center", vertical="center")
+            # Insert 4 rows at top, delete old header (now at row 5)
+            ws.insert_rows(1, 4)
+            ws.delete_rows(5, 1)
 
-        # Row 2: Title
-        ws.merge_cells('A2:M2')
-        ws['A2'].value = f"M Form for the Village {village_name}"
-        ws['A2'].font = Font(bold=True)
-        ws['A2'].alignment = Alignment(horizontal="center", vertical="center")
+            # Row 1: "GENERATED BY SKS"
+            ws.merge_cells('A1:R1')
+            ws['A1'].value = "GENERATED BY SKS "
+            ws['A1'].fill = PatternFill(start_color="FFFFFF00", end_color="FFFFFF00", fill_type="solid")
+            ws['A1'].alignment = Alignment(horizontal="center", vertical="center")
 
-        # Rows 3-4: Two-row merged headers
-        header_font = Font(bold=True)
-        header_align = Alignment(horizontal="center", vertical="center")
+            # Row 2: Title
+            ws.merge_cells('A2:R2')
+            ws['A2'].value = f"M Form for the Village {village_name}"
+            ws['A2'].font = Font(bold=True)
+            ws['A2'].alignment = Alignment(horizontal="center", vertical="center")
 
-        # Column A: KHATA
-        ws.merge_cells('A3:A4')
-        ws['A3'].value = "KHATA"
-        ws['A3'].font = header_font
-        ws['A3'].alignment = header_align
+            # Rows 3-4: Two-row merged headers
+            header_font = Font(bold=True)
+            header_align = Alignment(horizontal="center", vertical="center")
 
-        # Column B: Khatadar
-        ws.merge_cells('B3:B4')
-        ws['B3'].value = "Khatadar"
-        ws['B3'].font = header_font
-        ws['B3'].alignment = header_align
+            ws.merge_cells('A3:A4')
+            ws['A3'].value = "KHATA"
+            ws['A3'].font = header_font
+            ws['A3'].alignment = header_align
 
-        # Columns C-D: RENT
-        ws.merge_cells('C3:D3')
-        ws['C3'].value = "RENT"
-        ws['C3'].font = header_font
-        ws['C3'].alignment = header_align
-        ws['C4'].value = "ARREAR"
-        ws['C4'].font = header_font
-        ws['C4'].alignment = header_align
-        ws['D4'].value = "CURRENT"
-        ws['D4'].font = header_font
-        ws['D4'].alignment = header_align
+            ws.merge_cells('B3:B4')
+            ws['B3'].value = "Khatadar"
+            ws['B3'].font = header_font
+            ws['B3'].alignment = header_align
 
-        # Columns E-F: FWR
-        ws.merge_cells('E3:F3')
-        ws['E3'].value = "FWR"
-        ws['E3'].font = header_font
-        ws['E3'].alignment = header_align
-        ws['E4'].value = "ARREAR"
-        ws['E4'].font = header_font
-        ws['E4'].alignment = header_align
-        ws['F4'].value = "CURRENT"
-        ws['F4'].font = header_font
-        ws['F4'].alignment = header_align
+            # RENT
+            ws.merge_cells('C3:E3')
+            ws['C3'].value = "RENT"
+            ws['C3'].font = header_font
+            ws['C3'].alignment = header_align
+            ws['C4'].value = "ARREAR"
+            ws['D4'].value = "CURRENT"
+            ws['E4'].value = "INTEREST"
 
-        # Columns G-H: CBWR
-        ws.merge_cells('G3:H3')
-        ws['G3'].value = "CBWR"
-        ws['G3'].font = header_font
-        ws['G3'].alignment = header_align
-        ws['G4'].value = "ARREAR"
-        ws['G4'].font = header_font
-        ws['G4'].alignment = header_align
-        ws['H4'].value = "CURRENT"
-        ws['H4'].font = header_font
-        ws['H4'].alignment = header_align
+            # FWR
+            ws.merge_cells('F3:H3')
+            ws['F3'].value = "FWR"
+            ws['F3'].font = header_font
+            ws['F3'].alignment = header_align
+            ws['F4'].value = "ARREAR"
+            ws['G4'].value = "CURRENT"
+            ws['H4'].value = "INTEREST"
 
-        # Columns I-J: CESS
-        ws.merge_cells('I3:J3')
-        ws['I3'].value = "CESS"
-        ws['I3'].font = header_font
-        ws['I3'].alignment = header_align
-        ws['I4'].value = "ARREAR"
-        ws['I4'].font = header_font
-        ws['I4'].alignment = header_align
-        ws['J4'].value = "CURRENT"
-        ws['J4'].font = header_font
-        ws['J4'].alignment = header_align
+            # CBWR
+            ws.merge_cells('I3:K3')
+            ws['I3'].value = "CBWR"
+            ws['I3'].font = header_font
+            ws['I3'].alignment = header_align
+            ws['I4'].value = "ARREAR"
+            ws['J4'].value = "CURRENT"
+            ws['K4'].value = "INTEREST"
 
-        # Columns K-L: N.CESS
-        ws.merge_cells('K3:L3')
-        ws['K3'].value = "N.CESS"
-        ws['K3'].font = header_font
-        ws['K3'].alignment = header_align
-        ws['K4'].value = "ARREAR"
-        ws['K4'].font = header_font
-        ws['K4'].alignment = header_align
-        ws['L4'].value = "CURRENT"
-        ws['L4'].font = header_font
-        ws['L4'].alignment = header_align
+            # CESS
+            ws.merge_cells('L3:N3')
+            ws['L3'].value = "CESS"
+            ws['L3'].font = header_font
+            ws['L3'].alignment = header_align
+            ws['L4'].value = "ARREAR"
+            ws['M4'].value = "CURRENT"
+            ws['N4'].value = "INTEREST"
 
-        # Column M: Total
-        ws.merge_cells('M3:M4')
-        ws['M3'].value = "Total"
-        ws['M3'].font = header_font
-        ws['M3'].alignment = header_align
+            # N.CESS
+            ws.merge_cells('O3:Q3')
+            ws['O3'].value = "N.CESS"
+            ws['O3'].font = header_font
+            ws['O3'].alignment = header_align
+            ws['O4'].value = "ARREAR"
+            ws['P4'].value = "CURRENT"
+            ws['Q4'].value = "INTEREST"
 
-        # Apply borders and formatting to all cells
-        thin_border = Border(
-            left=Side(style='thin'),
-            right=Side(style='thin'),
-            top=Side(style='thin'),
-            bottom=Side(style='thin')
-        )
+            # Total
+            ws.merge_cells('R3:R4')
+            ws['R3'].value = "Total"
+            ws['R3'].font = header_font
+            ws['R3'].alignment = header_align
 
-        for row in ws.iter_rows(min_row=1, max_row=ws.max_row, min_col=1, max_col=13):
-            for cell in row:
-                cell.border = thin_border
-                # Number formatting for data rows (row 5+) columns C-M
-                if cell.row >= 5 and cell.col_idx >= 3 and isinstance(cell.value, (int, float)):
-                    cell.number_format = '0.00'
-                # Center align Khata and Tenant columns
-                if cell.row >= 5 and cell.col_idx <= 2:
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
+            for col in range(3, 18):
+                ws.cell(row=4, column=col).font = header_font
+                ws.cell(row=4, column=col).alignment = header_align
 
-        # Auto-fit column widths
-        for col_idx in range(1, 14):
-            col_letter = get_column_letter(col_idx)
-            max_length = 0
-            for cell in ws[col_letter]:
-                try:
-                    if cell.value:
-                        max_length = max(max_length, len(str(cell.value)))
-                except:
-                    pass
-            ws.column_dimensions[col_letter].width = max_length + 2
+            # Apply borders and formatting to all cells
+            thin_border = Border(
+                left=Side(style='thin'),
+                right=Side(style='thin'),
+                top=Side(style='thin'),
+                bottom=Side(style='thin')
+            )
+
+            for row in ws.iter_rows(min_row=1, max_row=ws.max_row, min_col=1, max_col=18):
+                for cell in row:
+                    cell.border = thin_border
+                    if cell.row >= 5 and cell.col_idx >= 3 and isinstance(cell.value, (int, float)):
+                        cell.number_format = '0.00'
+                    if cell.row >= 5 and cell.col_idx <= 2:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+            # Auto-fit column widths
+            for col_idx in range(1, 19):
+                col_letter = get_column_letter(col_idx)
+                max_length = 0
+                for cell in ws[col_letter]:
+                    try:
+                        if cell.value:
+                            max_length = max(max_length, len(str(cell.value)))
+                    except Exception:
+                        pass
+                ws.column_dimensions[col_letter].width = max_length + 2
 
         wb.save(path)
 

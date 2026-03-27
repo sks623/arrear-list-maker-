@@ -8,7 +8,7 @@ from scraper_backend import RevenueScraper
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
 
-CONFIG_FILE = "config.json"
+CONFIG_FILE = "config.local.json"
 
 class App(ctk.CTk):
     def __init__(self):
@@ -34,9 +34,19 @@ class App(ctk.CTk):
         self.load_config()
 
     def create_layout(self):
+        # --- Branding Strip ---
+        self.brand_frame = ctk.CTkFrame(self)
+        self.brand_frame.pack(fill="x", padx=10, pady=(10, 0))
+        self.lbl_brand = ctk.CTkLabel(
+            self.brand_frame,
+            text="DESGINED BY SUSHANT",
+            font=("Arial", 16, "bold")
+        )
+        self.lbl_brand.pack(pady=6)
+
         # --- Top Section: Credentials & Login ---
         self.top_frame = ctk.CTkFrame(self)
-        self.top_frame.pack(fill="x", padx=10, pady=10)
+        self.top_frame.pack(fill="x", padx=10, pady=(8, 10))
 
         self.lbl_uid = ctk.CTkLabel(self.top_frame, text="User ID:")
         self.lbl_uid.grid(row=0, column=0, padx=5, pady=5)

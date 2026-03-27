@@ -1,145 +1,116 @@
-# Arrear List Maker - Web Application
+# Arrear List Maker
 
-VNC-enabled web application for scraping and processing revenue data from Odisha Land Revenue portal.
+Desktop Windows application for collecting Odisha land revenue data and generating final arrear workbooks.
 
-## Features
+This repository contains only the desktop implementation:
+- `launcher.py` starts the app and checks Chrome and ChromeDriver readiness.
+- `gui.py` provides the CustomTkinter desktop interface.
+- `scraper_backend.py` handles Selenium scraping, session folders, and final Excel generation.
 
-- **Web-based Interface**: Access from any browser
-- **VNC Integration**: Solve CAPTCHAs through embedded browser viewer
-- **Real-time Logs**: Live WebSocket updates
-- **Session Management**: Multiple users can work simultaneously
-- **Complete Workflow**: Login → Scrape → Download → Generate Reports
+## What The App Does
 
-## Quick Start (GitHub Codespaces)
+The workflow is:
+1. Login to the Odisha Land Revenue portal.
+2. Fetch villages for the selected financial year.
+3. Scrape demand check-list data as CSV.
+4. Download unpaid khatiyan files as XLS.
+5. Login to Bhulekh and scrape tenant details as CSV.
+6. Generate one final Excel workbook with:
+   - one sheet per village,
+   - `INTEREST` columns for each revenue head,
+   - a final `Total` column including arrear, current, and interest values.
 
-1. Open this repository in GitHub Codespaces
-2. Wait for container to build (5-10 minutes first time)
-3. Access the application at forwarded port 5000
-4. VNC viewer embedded in the UI
+## Requirements
 
-## Local Development
-
-### Prerequisites
-
+- Windows 10 or 11
 - Python 3.11+
-- Chromium/Chrome browser
-- VNC server components
+- Google Chrome installed
+- Internet access for first-time ChromeDriver download
+- Excel is optional for opening the final workbook, but not required for generation
 
-### Installation
+## Local Run
 
-```bash
-# Install Python dependencies
-pip install -r requirements.txt
+Install dependencies:
 
-# Install VNC components (Linux/Codespaces only)
-bash vnc/setup_vnc.sh
-
-# Start services
-bash vnc/start_services.sh
+```powershell
+pip install -r requirements-desktop.txt
 ```
 
-### Manual Start
+Start the app:
 
-```bash
-# Start VNC server
-export DISPLAY=:99
-Xvfb :99 -screen 0 1920x1080x24 &
-x11vnc -display :99 -forever -nopw -rfbport 5900 &
-
-# Start Flask application
-python run.py
+```powershell
+python launcher.py
 ```
 
-## Usage
+You can also run the GUI directly:
 
-1. **Create Session**: Click "New Session" to start
-2. **Login to Portals**:
-   - Enter credentials
-   - Solve CAPTCHA in VNC viewer
-   - Wait for villages to load
-3. **Scrape Data**:
-   - Select villages
-   - Choose operation (Demand/Khatiyan/Tenant)
-   - Start scraping
-4. **Generate Reports**: Click "Generate Reports" to create final Excel files
-5. **Download**: Download files from Reports tab
-
-## Project Structure
-
+```powershell
+python gui.py
 ```
+
+`launcher.py` is the recommended entrypoint because it checks Chrome and ChromeDriver before opening the UI.
+
+## Windows Package Build
+
+Build the single-file executable:
+
+```powershell
+build.bat
+```
+
+Equivalent direct command:
+
+```powershell
+python -m PyInstaller --clean --noconfirm ArrearListMaker.spec
+```
+
+Build output:
+- `single_exe\ArrearListMaker.exe`
+
+## Runtime Notes
+
+- Revenue and Bhulekh logins still require manual CAPTCHA completion in the opened Chrome window.
+- The app creates one session folder per run under the selected output folder.
+- Saved credentials are written only to `config.local.json`, which is ignored by git.
+- The generated final workbook is saved in the session's `Final Reports` folder as `Final Reports.xlsx`.
+
+## Repository Layout
+
+```text
 .
-├── app/
-│   ├── routes.py           # API endpoints
-│   ├── websocket.py        # WebSocket handlers
-│   ├── static/
-│   │   ├── css/main.css
-│   │   └── js/
-│   │       ├── main.js
-│   │       └── websocket.js
-│   └── templates/
-│       └── index.html
-├── backend/
-│   ├── scraper_backend.py  # Core scraping logic
-│   └── session_manager.py  # Session management
-├── vnc/
-│   ├── setup_vnc.sh        # VNC installation
-│   └── start_services.sh   # Service startup
-├── .devcontainer/
-│   ├── devcontainer.json   # Codespaces config
-│   └── setup.sh            # Container setup
-├── run.py                  # Application entry point
-├── config.py               # Configuration
-└── requirements.txt        # Python dependencies
+|-- launcher.py
+|-- gui.py
+|-- scraper_backend.py
+|-- requirements-desktop.txt
+|-- ArrearListMaker.spec
+|-- build.bat
+|-- config.example.json
+|-- README.md
+|-- docs/
+|-- archive/                 # old material kept out of the minimal repo push
 ```
 
-## API Endpoints
+## Documentation
 
-- `POST /api/sessions` - Create new session
-- `GET /api/sessions/<id>` - Get session details
-- `POST /api/login-revenue` - Revenue portal login
-- `POST /api/login-bhulekh` - Bhulekh portal login
-- `GET /api/villages/<id>` - Get village list
-- `POST /api/scrape-demand` - Scrape demand data
-- `POST /api/download-khatiyan` - Download khatiyan files
-- `POST /api/scrape-tenant` - Scrape tenant details
-- `POST /api/generate-reports` - Generate final reports
-- `GET /api/session-files/<id>` - List session files
-- `GET /api/download-file/<id>/<path>` - Download file
+- [User Guide](/D:/ARREAR%20LIST%20WITH%20INTREST/docs/USER_GUIDE.md)
+- [Windows Build Guide](/D:/ARREAR%20LIST%20WITH%20INTREST/docs/WINDOWS_BUILD.md)
+- [Architecture Notes](/D:/ARREAR%20LIST%20WITH%20INTREST/docs/ARCHITECTURE.md)
+- [Minimal GitHub Push Guide](/D:/ARREAR%20LIST%20WITH%20INTREST/docs/REPOSITORY_MINIMAL.md)
 
-## Excel Output Format
+## GitHub
 
-Generated reports include 13 columns:
-- KHATA, Khatadar
-- RENT (Arrear/Current)
-- FWR (Arrear/Current)
-- CBWR (Arrear/Current)
-- CESS (Arrear/Current)
-- N.CESS (Arrear/Current)
-- Total
+Target repository:
 
-Headers include:
-- Row 1: "GENERATED BY SKS" (yellow background)
-- Row 2: Village name
-- Rows 3-4: Two-row merged header structure
+```text
+https://github.com/sks623/arrear-list-maker-.git
+```
 
-## Troubleshooting
-
-### Browser not visible in VNC
-- Check VNC server is running: `ps aux | grep x11vnc`
-- Restart services: `bash vnc/start_services.sh`
-
-### CAPTCHA timeout
-- Increase timeout in scraper_backend.py
-- Check browser is visible in VNC viewer
-
-### WebSocket not connecting
-- Verify Flask-SocketIO is running
-- Check port 5000 is accessible
-
-### Reports missing columns
-- Verify Phase 1 changes in scraper_backend.py
-- Check demand CSV has all revenue types
-
-## License
-
-Proprietary - For authorized use only
+The intended push is source-only:
+- application code,
+- packaging files,
+- README,
+- new `docs/`,
+- no archive material,
+- no build output,
+- no sample spreadsheets,
+- no local credential file.

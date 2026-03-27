@@ -25,11 +25,17 @@ venv/
 ENV/
 env/
 
-# Flask
-instance/
-.webassets-cache
+# Local app data
+config.json
+config.local.json
+tmp_report_check/
+release_build*/
+release_dist*/
+windows_dist/
+single_exe/
+LOGO.SVG.txt
 
-# Session Data
+# Session and sample data
 sessions/
 *.xls
 *.xlsx
@@ -38,6 +44,7 @@ sessions/
 # IDE
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
@@ -52,3 +59,6 @@ Thumbs.db
 # Environment
 .env
 .env.local
+
+# Archived and generated content not meant for the minimal repo
+archive/
